@@ -27,8 +27,10 @@
     <div class="aurora aurora-b"></div>
     <div class="aurora aurora-c"></div>
     <div class="bg-grid"></div>
+    <canvas id="bg-particles" class="bg-particles" aria-hidden="true"></canvas>
     <div class="bg-vignette"></div>
   </div>
+  <div class="cursor-spot" id="cursor-spot" aria-hidden="true"></div>
 
   <header class="topbar">
     <div class="topbar-inner">
@@ -47,8 +49,8 @@
       </a>
 
       <div class="topbar-right">
-        <div class="clock" title="Hora local (UTC-6)">
-          <span class="clock-label">UTC-6</span>
+        <div class="clock" title="Hora local (UTC-5)">
+          <span class="clock-label">UTC-5</span>
           <span class="mono" id="local-clock">--:--:--</span>
         </div>
         <div class="status-pill" id="status-pill" data-state="loading" aria-live="polite">
@@ -83,6 +85,8 @@
     <section class="hero-card panel" aria-labelledby="hero-title">
       <div class="hero-glow" aria-hidden="true"></div>
       <div class="hero-scan" aria-hidden="true"></div>
+      <div class="hero-border" aria-hidden="true"></div>
+      <div class="hero-spot" id="hero-spot" aria-hidden="true"></div>
 
       <div class="hero-top">
         <div class="hero-id">
@@ -162,6 +166,13 @@
         <button class="range-tab" data-range="7d" role="tab" aria-selected="false" type="button">7d</button>
         <button class="range-tab" data-range="30d" role="tab" aria-selected="false" type="button">30d</button>
         <button class="range-tab is-active" data-range="all" role="tab" aria-selected="true" type="button">Todo</button>
+      </div>
+    </section>
+
+    <!-- Ticker de monedas -->
+    <section class="ticker-wrap" aria-label="Resumen de monedas del mercado">
+      <div class="ticker-track" id="coin-ticker" aria-live="off">
+        <span class="ticker-item muted">Cargando mercado…</span>
       </div>
     </section>
 
@@ -256,10 +267,11 @@
                 <th data-sort="spread" class="sortable num">Spread</th>
                 <th data-sort="n" class="sortable num">Ops.</th>
                 <th data-sort="window" class="sortable num">Ventana</th>
+                <th class="spark-col">Serie</th>
               </tr>
             </thead>
             <tbody id="coins-tbody">
-              <tr><td colspan="7" class="empty-cell">Cargando datos del mercado…</td></tr>
+              <tr><td colspan="8" class="empty-cell">Cargando datos del mercado…</td></tr>
             </tbody>
           </table>
         </div>
@@ -333,7 +345,7 @@
       </div>
       <div class="footer-right">
         <p class="muted">Herramienta <strong>informativa no oficial</strong>, sin afiliación con QvaPay. No constituye asesoría financiera.</p>
-        <p class="muted small">Atajos: <kbd>R</kbd> actualizar · <kbd>1</kbd>–<kbd>4</kbd> rango · <kbd>/</kbd> buscar · <kbd>C</kbd> convertidor · Horas en <strong>UTC-6</strong></p>
+        <p class="muted small">Atajos: <kbd>R</kbd> actualizar · <kbd>1</kbd>–<kbd>4</kbd> rango · <kbd>/</kbd> buscar · <kbd>C</kbd> convertidor · Horas en <strong>UTC-5</strong></p>
       </div>
     </footer>
   </main>
