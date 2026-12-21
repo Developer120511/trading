@@ -6,7 +6,7 @@ Web estática (HTML + CSS + JS, **sin build step** y sin dependencias externas e
 
 ## Qué incluye
 
-- **Tarjeta principal USD/CUP**: mediana actual, promedio, compra, venta, spread (en CUP y %), número de operaciones, ventana, variación frente al snapshot anterior, última actualización (hora local **UTC-6**) y estado de conexión.
+- **Tarjeta principal USD/CUP**: mediana actual, promedio, compra, venta, spread (en CUP y %), número de operaciones, ventana, variación frente al snapshot anterior, última actualización (hora local **UTC-5**) y estado de conexión.
 - **Auto-refresh cada 60 s** con cuenta atrás y botón de actualizar. Si falla la red se muestra un aviso claro, se reintenta y se conservan los últimos datos reales recibidos (nunca se inventan valores).
 - **Gráficas SVG propias** (sin CDN): histórico de la tasa (mediana y promedio), compra vs venta y volumen de operaciones por snapshot. Selector de rango **24h / 7d / 30d / Todo**. Si aún no hay suficientes snapshots se muestra un estado vacío honesto (*«Acumulando histórico…»*).
 - **Tabla de monedas** (solo las que tienen operaciones): ordenable por columna, con buscador y clic para cambiar la moneda analizada en las gráficas, la tarjeta y el análisis.
@@ -18,7 +18,7 @@ Web estática (HTML + CSS + JS, **sin build step** y sin dependencias externas e
 
 ## Zona horaria
 
-Todas las horas visibles (reloj, última actualización, ejes de gráficas y tooltips) se muestran en **UTC-6 fijo**, una hora por detrás de la hora de referencia anterior. No se usa ninguna zona horaria dependiente del navegador ni horario de verano.
+Todas las horas visibles (reloj, última actualización, ejes de gráficas y tooltips) se muestran en **UTC-5 fijo**, la hora local real de referencia. No se usa ninguna zona horaria dependiente del navegador ni horario de verano.
 
 ## Fuente de datos
 
@@ -120,4 +120,4 @@ No requiere secretos ni credenciales: la API de QvaPay es pública y el commit u
 - Las monedas con pocas operaciones (p. ej. Zelle, TropiPay) pueden tener medianas poco representativas y ventanas de 72h.
 - Las tasas no incluyen comisiones de QvaPay ni de las pasarelas de pago.
 - El convertidor es una referencia matemática sobre la mediana de compra/venta, no una cotización en firme.
-- La zona horaria mostrada es un offset fijo UTC-6, no una zona horaria con horario de verano.
+- La zona horaria mostrada es un offset fijo UTC-5, no una zona horaria con horario de verano.
