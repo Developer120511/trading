@@ -1,6 +1,7 @@
 /* ==========================================================================
-   P2P Terminal · QvaPay Cuba
+   P2P Terminal · QvaPay
    App vanilla JS sin dependencias. Datos reales de api.qvapay.com/p2p/averages
+   Todas las horas se muestran en UTC-6 fijo.
    ========================================================================== */
 (function () {
   "use strict";
@@ -12,7 +13,8 @@
   const ERROR_RETRY_SECONDS = 15;
   const LOCAL_RETENTION_DAYS = 30;
   const MAX_LOCAL_SNAPSHOTS = 3000;
-  const TZ = "America/Havana";
+  const UTC_OFFSET_MINUTES = -360; // UTC-6 fijo
+  const UTC_OFFSET_MS = UTC_OFFSET_MINUTES * 60 * 1000;
 
   const RANGE_MS = {
     "24h": 24 * 60 * 60 * 1000,
@@ -48,6 +50,7 @@
     loading: false,
     countdown: REFRESH_SECONDS,
     convMode: "sell",
+    animCoin: null,
   };
 
   /* ------------------------------ Utilidades ------------------------------ */
@@ -73,7 +76,6 @@
 
   function decimalsFor(v) {
     const abs = Math.abs(v);
-    if (abs >= 100) return 2;
     if (abs >= 10) return 2;
     if (abs >= 1) return 4;
     return 6;
@@ -105,29 +107,36 @@
     return Math.round(Number(value)).toLocaleString("en-US");
   }
 
-  function makeHavanaFormatter(options) {
+  /* ------------------------------ Hora UTC-6 ------------------------------ */
+
+  function makeFormatter(options) {
+    const base = Object.assign({ timeZone: "UTC" }, options);
     try {
-      return new Intl.DateTimeFormat("es-CU", Object.assign({ timeZone: TZ }, options));
+      return new Intl.DateTimeFormat("es-ES", base);
     } catch (e) {
       try {
-        return new Intl.DateTimeFormat("es-ES", Object.assign({ timeZone: TZ }, options));
+        return new Intl.DateTimeFormat("en-US", base);
       } catch (e2) {
-        return new Intl.DateTimeFormat("en-US", Object.assign({ timeZone: TZ }, options));
+        return new Intl.DateTimeFormat(undefined, base);
       }
     }
   }
 
-  const fmtClock = makeHavanaFormatter({ hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-  const fmtFull = makeHavanaFormatter({ day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  const fmtShort = makeHavanaFormatter({ day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-  const fmtDay = makeHavanaFormatter({ day: "2-digit", month: "short" });
-  const fmtHour = makeHavanaFormatter({ hour: "2-digit", minute: "2-digit", hour12: false });
+  const fmtClock = makeFormatter({ hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, hourCycle: "h23" });
+  const fmtFull = makeFormatter({ day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" });
+  const fmtShort = makeFormatter({ day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" });
+  const fmtDay = makeFormatter({ day: "2-digit", month: "short" });
+  const fmtHour = makeFormatter({ hour: "2-digit", minute: "2-digit", hour12: false, hourCycle: "h23" });
 
-  function fmtHavana(ts, style) {
+  function shiftedDate(ts) {
+    return new Date(ts + UTC_OFFSET_MS);
+  }
+
+  function fmtLocal(ts, style) {
     const d = new Date(ts);
     if (!Number.isFinite(d.getTime())) return "—";
     const f = style === "full" ? fmtFull : style === "day" ? fmtDay : style === "hour" ? fmtHour : fmtShort;
-    return f.format(d).replace(/,/g, "");
+    return f.format(shiftedDate(d.getTime())).replace(/,/g, "");
   }
 
   function relTime(ts) {
@@ -164,6 +173,44 @@
     return coinShort(key).slice(0, 2).toUpperCase();
   }
 
+  /* ------------------------------ Animación de cifras ------------------------------ */
+
+  function animateNumber(el, target, formatter, opts) {
+    if (!el) return;
+    const options = opts || {};
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!Number.isFinite(target)) {
+      if (el._raf) cancelAnimationFrame(el._raf);
+      el.textContent = formatter(0);
+      el._animVal = null;
+      return;
+    }
+    const prev = options.reset ? 0 : (typeof el._animVal === "number" ? el._animVal : target);
+    if (reduce || prev === target) {
+      if (el._raf) cancelAnimationFrame(el._raf);
+      el.textContent = formatter(target);
+      el._animVal = target;
+      return;
+    }
+    if (el._raf) cancelAnimationFrame(el._raf);
+    const start = performance.now();
+    const duration = options.duration || 700;
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const v = prev + (target - prev) * eased;
+      el.textContent = formatter(v);
+      if (p < 1) {
+        el._raf = requestAnimationFrame(step);
+      } else {
+        el.textContent = formatter(target);
+        el._animVal = target;
+        el._raf = null;
+      }
+    };
+    el._raf = requestAnimationFrame(step);
+  }
+
   /* ------------------------------ Datos ------------------------------ */
 
   function parseCoinsFromRaw(raw) {
@@ -183,8 +230,8 @@
         s,
         a: Number(v.average) || m,
         n,
-        cb: Number(v.count_buy) || 0,
-        cs: Number(v.count_sell) || 0,
+        cb: Number.isFinite(Number(v.count_buy)) ? Number(v.count_buy) : null,
+        cs: Number.isFinite(Number(v.count_sell)) ? Number(v.count_sell) : null,
         window: Number(v.window_hours) || null,
         updatedAt: v.updated_at || null,
       };
@@ -226,14 +273,33 @@
   }
 
   function sanitizeSnapshots(list) {
-    return list.filter(
-      (s) =>
-        s &&
-        typeof s.updated_at === "string" &&
-        Number.isFinite(Date.parse(s.updated_at)) &&
-        s.coins &&
-        typeof s.coins === "object"
-    );
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const s of list) {
+      if (!s || typeof s !== "object") continue;
+      if (typeof s.updated_at !== "string" || !Number.isFinite(Date.parse(s.updated_at))) continue;
+      if (!s.coins || typeof s.coins !== "object" || Array.isArray(s.coins)) continue;
+      const cleanCoins = {};
+      for (const [key, v] of Object.entries(s.coins)) {
+        if (!v || typeof v !== "object") continue;
+        const m = Number(v.m);
+        if (!Number.isFinite(m) || m <= 0) continue;
+        const b = Number(v.b);
+        const sell = Number(v.s);
+        const a = Number(v.a);
+        const n = Number(v.n);
+        cleanCoins[key] = {
+          m,
+          b: Number.isFinite(b) && b > 0 ? b : m,
+          s: Number.isFinite(sell) && sell > 0 ? sell : m,
+          a: Number.isFinite(a) && a > 0 ? a : m,
+          n: Number.isFinite(n) && n >= 0 ? n : 0,
+        };
+      }
+      if (!Object.keys(cleanCoins).length) continue;
+      out.push({ updated_at: s.updated_at, coins: cleanCoins });
+    }
+    return out;
   }
 
   function mergeSnapshots(incoming) {
@@ -352,11 +418,12 @@
       updateStatus();
       if (Object.keys(state.coins).length === 0 && state.history.length) {
         hydrateCoinsFromHistory();
-        renderAll();
       }
+      renderAll();
     } finally {
       state.loading = false;
       if (btn) btn.classList.remove("is-loading");
+      updateStatus();
     }
   }
 
@@ -451,10 +518,18 @@
   }
 
   function previousSnapshotFor(key) {
-    // Último snapshot anterior distinto del más reciente que contiene la moneda
     const snaps = state.history;
     if (snaps.length < 2) return null;
-    for (let i = snaps.length - 2; i >= 0; i--) {
+    let lastIdx = -1;
+    for (let i = snaps.length - 1; i >= 0; i--) {
+      const c = snaps[i].coins && snaps[i].coins[key];
+      if (c && Number.isFinite(Number(c.m))) {
+        lastIdx = i;
+        break;
+      }
+    }
+    if (lastIdx <= 0) return null;
+    for (let i = lastIdx - 1; i >= 0; i--) {
       const c = snaps[i].coins && snaps[i].coins[key];
       if (c && Number.isFinite(Number(c.m))) {
         return { snapshot: snaps[i], coin: c };
@@ -465,8 +540,49 @@
 
   function renderHero() {
     const c = currentCoin();
-    if (!c) return;
+    const skeletonIds = ["main-price", "stat-average", "stat-buy", "stat-sell", "stat-spread", "stat-count", "stat-window"];
+
+    if (!c) {
+      skeletonIds.forEach((id) => {
+        const el = $(id);
+        if (el) el.classList.remove("skeleton");
+      });
+      const title = $("hero-title");
+      if (title) title.innerHTML = 'USD / CUP <span class="hero-tag" id="hero-code">—</span>';
+      const badge = $("hero-badge");
+      if (badge) badge.textContent = "USD";
+      const sub = $("hero-sub");
+      if (sub) sub.textContent = state.error ? "Sin datos disponibles: no se pudo conectar con la API" : "Esperando datos del mercado P2P…";
+      const updEl = $("last-updated");
+      if (updEl) updEl.textContent = "—";
+      const updRel = $("last-updated-rel");
+      if (updRel) updRel.textContent = "—";
+      const mainPrice = $("main-price");
+      if (mainPrice) mainPrice.textContent = "—";
+      const mainUnit = $("main-unit");
+      if (mainUnit) mainUnit.textContent = "CUP";
+      const pill = $("delta-pill");
+      if (pill) { pill.className = "delta-pill"; pill.textContent = "—"; }
+      const note = $("delta-note");
+      if (note) note.textContent = state.error ? "No hay datos para comparar" : "Sin histórico previo";
+      const trend = $("trend-indicator");
+      if (trend) trend.dataset.trend = "flat";
+      ["stat-average", "stat-buy", "stat-sell", "stat-spread", "stat-spread-pct", "stat-count", "stat-count-split", "stat-window", "stat-liquidity"].forEach((id) => {
+        const el = $(id);
+        if (el) el.textContent = "—";
+      });
+      return;
+    }
+
+    skeletonIds.forEach((id) => {
+      const el = $(id);
+      if (el) el.classList.remove("skeleton");
+    });
+
     const quote = coinQuote(c.key);
+    const reset = state.animCoin !== c.key;
+    state.animCoin = c.key;
+
     const title = $("hero-title");
     if (title) {
       title.innerHTML =
@@ -481,53 +597,70 @@
         (c.window ? " · ventana " + c.window + "h" : "");
     }
     const upd = c.updatedAt || (state.lastDataTime ? new Date(state.lastDataTime).toISOString() : null);
+    const updTs = upd ? Date.parse(upd) : NaN;
     const updEl = $("last-updated");
-    if (updEl) updEl.textContent = upd ? fmtHavana(Date.parse(upd), "full") + " (Cuba)" : "—";
+    if (updEl) updEl.textContent = Number.isFinite(updTs) ? fmtLocal(updTs, "full") + " UTC-6" : "—";
     const updRel = $("last-updated-rel");
-    if (updRel) updRel.textContent = upd ? relTime(Date.parse(upd)) : "—";
+    if (updRel) updRel.textContent = Number.isFinite(updTs) ? relTime(updTs) : "—";
 
-    $("main-price").textContent = fmtRate(c.m);
-    $("main-unit").textContent = quote;
+    const mainPrice = $("main-price");
+    animateNumber(mainPrice, c.m, fmtRate, { reset });
+    const mainUnit = $("main-unit");
+    if (mainUnit) mainUnit.textContent = quote;
 
     // Variación vs snapshot anterior
     const prev = previousSnapshotFor(c.key);
     const pill = $("delta-pill");
     const note = $("delta-note");
+    const trend = $("trend-indicator");
     if (prev) {
       const prevM = Number(prev.coin.m);
       const diff = c.m - prevM;
       const pct = prevM ? (diff / prevM) * 100 : 0;
       let cls = "is-flat";
       let arrow = "→";
+      let trendDir = "flat";
       if (diff > 0) {
         cls = "is-up";
         arrow = "▲";
+        trendDir = "up";
       } else if (diff < 0) {
         cls = "is-down";
         arrow = "▼";
+        trendDir = "down";
       }
-      pill.className = "delta-pill " + cls;
-      pill.textContent = arrow + " " + fmtSigned(diff) + " (" + fmtSigned(pct) + "%)";
-      note.textContent =
-        "vs snapshot anterior · " + fmtHavana(Date.parse(prev.snapshot.updated_at), "short");
+      if (pill) {
+        pill.className = "delta-pill " + cls;
+        pill.textContent = arrow + " " + fmtSigned(diff) + " (" + fmtSigned(pct) + "%)";
+      }
+      if (note) note.textContent = "vs snapshot anterior · " + fmtLocal(Date.parse(prev.snapshot.updated_at), "short") + " UTC-6";
+      if (trend) trend.dataset.trend = trendDir;
     } else {
-      pill.className = "delta-pill";
-      pill.textContent = "— sin variación";
-      note.textContent = "Sin histórico previo para comparar";
+      if (pill) {
+        pill.className = "delta-pill";
+        pill.textContent = "— sin variación";
+      }
+      if (note) note.textContent = "Sin histórico previo para comparar";
+      if (trend) trend.dataset.trend = "flat";
     }
 
-    $("stat-average").textContent = fmtRate(c.a);
-    $("stat-buy").textContent = fmtRate(c.b);
-    $("stat-sell").textContent = fmtRate(c.s);
-    const spreadAbs = c.s - c.b;
-    const spreadPct = c.m ? (spreadAbs / c.m) * 100 : 0;
-    $("stat-spread").textContent = fmtSpread(spreadAbs) + " " + quote;
-    $("stat-spread-pct").textContent = fmtNum(spreadPct, 2, 2) + "%";
-    $("stat-count").textContent = fmtInt(c.n);
-    $("stat-count-split").textContent =
-      c.cb != null && c.cs != null ? fmtInt(c.cb) + " compras · " + fmtInt(c.cs) + " ventas" : "—";
-    $("stat-window").textContent = c.window ? c.window + "h" : "—";
-    $("stat-liquidity").textContent = liquidityLabel(c.n);
+    animateNumber($("stat-average"), c.a, fmtRate, { reset });
+    animateNumber($("stat-buy"), c.b, fmtRate, { reset });
+    animateNumber($("stat-sell"), c.s, fmtRate, { reset });
+    const sp = spreadInfo(c);
+    animateNumber($("stat-spread"), sp.abs, (v) => fmtSpread(v) + " " + quote, { reset });
+    const spreadPctEl = $("stat-spread-pct");
+    if (spreadPctEl) spreadPctEl.textContent = fmtNum(sp.pct, 2, 2) + "%" + (sp.inverted ? " · invertido" : "");
+    animateNumber($("stat-count"), c.n, fmtInt, { reset });
+    const countSplit = $("stat-count-split");
+    if (countSplit) {
+      countSplit.textContent =
+        c.cb != null && c.cs != null ? fmtInt(c.cb) + " compras · " + fmtInt(c.cs) + " ventas" : "—";
+    }
+    const winEl = $("stat-window");
+    if (winEl) winEl.textContent = c.window ? c.window + "h" : "—";
+    const liqEl = $("stat-liquidity");
+    if (liqEl) liqEl.textContent = liquidityLabel(c.n);
   }
 
   function liquidityLabel(n) {
@@ -540,14 +673,15 @@
   /* ------------------------------ Tabla ------------------------------ */
 
   function spreadInfo(c) {
-    const abs = Math.abs(c.s - c.b);
+    const signed = c.s - c.b;
+    const abs = Math.abs(signed);
     const pct = c.m ? (abs / c.m) * 100 : 0;
-    return { abs, pct };
+    return { abs, pct, signed, inverted: signed < -1e-9 };
   }
 
   function sortedFilteredCoins() {
     const q = state.search.trim().toLowerCase();
-    let list = Object.values(state.coins).filter((c) => {
+    const list = Object.values(state.coins).filter((c) => {
       if (!q) return true;
       return (
         c.key.toLowerCase().includes(q) ||
@@ -585,43 +719,46 @@
     if (!tbody) return;
     const list = sortedFilteredCoins();
     if (!list.length) {
-      tbody.innerHTML =
-        '<tr><td colspan="7" class="empty-cell">' +
-        (Object.keys(state.coins).length
-          ? "Ninguna moneda coincide con la búsqueda."
-          : "Cargando datos del mercado…") +
-        "</td></tr>";
-      return;
-    }
-    tbody.innerHTML = list
-      .map((c) => {
-        const sp = spreadInfo(c);
-        const selected = c.key === state.selected ? " is-selected" : "";
-        return (
-          '<tr data-key="' + escapeHtml(c.key) + '" class="' + selected.trim() + '" tabindex="0">' +
-          '<td><div class="coin-cell"><span class="coin-avatar">' + escapeHtml(coinIcon(c.key)) + "</span>" +
-          '<span class="coin-meta"><strong>' + escapeHtml(coinLabel(c.key)) + "</strong><small>" + escapeHtml(c.key) + "</small></span></div></td>" +
-          '<td class="num mono">' + fmtRate(c.m) + "</td>" +
-          '<td class="num mono up">' + fmtRate(c.b) + "</td>" +
-          '<td class="num mono down">' + fmtRate(c.s) + "</td>" +
-          '<td class="num spread-cell">' + fmtSigned(sp.pct) + "%<small>" + fmtSpread(sp.abs) + " " + escapeHtml(coinQuote(c.key)) + "</small></td>" +
-          '<td class="num mono">' + fmtInt(c.n) + "</td>" +
-          '<td class="num"><span class="win-badge">' + (c.window ? c.window + "h" : "—") + "</span></td>" +
-          "</tr>"
-        );
-      })
-      .join("");
+      let msg;
+      if (Object.keys(state.coins).length) {
+        msg = "Ninguna moneda coincide con la búsqueda.";
+      } else if (state.error) {
+        msg = "No se pudieron cargar los datos del mercado. Se reintentará automáticamente.";
+      } else {
+        msg = "Cargando datos del mercado…";
+      }
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">' + escapeHtml(msg) + "</td></tr>";
+    } else {
+      tbody.innerHTML = list
+        .map((c) => {
+          const sp = spreadInfo(c);
+          const selected = c.key === state.selected ? "is-selected" : "";
+          return (
+            '<tr data-key="' + escapeHtml(c.key) + '" class="' + selected + '" tabindex="0" aria-label="' + escapeHtml(coinLabel(c.key)) + '">' +
+            '<td><div class="coin-cell"><span class="coin-avatar">' + escapeHtml(coinIcon(c.key)) + "</span>" +
+            '<span class="coin-meta"><strong>' + escapeHtml(coinLabel(c.key)) + "</strong><small>" + escapeHtml(c.key) + "</small></span></div></td>" +
+            '<td class="num mono">' + fmtRate(c.m) + "</td>" +
+            '<td class="num mono up">' + fmtRate(c.b) + "</td>" +
+            '<td class="num mono down">' + fmtRate(c.s) + "</td>" +
+            '<td class="num spread-cell">' + fmtSigned(sp.pct) + "%<small>" + fmtSpread(sp.abs) + " " + escapeHtml(coinQuote(c.key)) + "</small></td>" +
+            '<td class="num mono">' + fmtInt(c.n) + "</td>" +
+            '<td class="num"><span class="win-badge">' + (c.window ? c.window + "h" : "—") + "</span></td>" +
+            "</tr>"
+          );
+        })
+        .join("");
 
-    tbody.querySelectorAll("tr[data-key]").forEach((tr) => {
-      const activate = () => selectCoin(tr.dataset.key);
-      tr.addEventListener("click", activate);
-      tr.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          activate();
-        }
+      tbody.querySelectorAll("tr[data-key]").forEach((tr) => {
+        const activate = () => selectCoin(tr.dataset.key);
+        tr.addEventListener("click", activate);
+        tr.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            activate();
+          }
+        });
       });
-    });
+    }
 
     // Cabeceras de orden
     document.querySelectorAll("#coins-table th.sortable").forEach((th) => {
@@ -642,12 +779,11 @@
 
   function niceDecimalsForSpan(span) {
     if (span < 0.1) return 4;
-    if (span < 10) return 2;
     if (span < 100) return 2;
     return 0;
   }
 
-  function svgGridAndAxes(width, height, pad, yMin, yMax, xLabels, decimals) {
+  function svgGridAndAxes(width, height, pad, yMin, yMax, xEntries, decimals) {
     const plotW = width - pad.l - pad.r;
     const plotH = height - pad.t - pad.b;
     let out = "";
@@ -656,15 +792,14 @@
       const frac = i / (ticks - 1);
       const val = yMin + frac * (yMax - yMin);
       const y = pad.t + plotH - frac * plotH;
-      out += '<line class="grid-line" x1="' + pad.l + '" y1="' + y + '" x2="' + (width - pad.r) + '" y2="' + y + '"/>';
-      out += '<text class="axis-label y" x="' + (pad.l - 7) + '" y="' + (y + 3.5) + '">' +
+      out += '<line class="grid-line" x1="' + pad.l + '" y1="' + y.toFixed(2) + '" x2="' + (width - pad.r) + '" y2="' + y.toFixed(2) + '"/>';
+      out += '<text class="axis-label y" x="' + (pad.l - 7) + '" y="' + (y + 3.5).toFixed(2) + '">' +
         escapeHtml(val.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })) + "</text>";
     }
-    const n = xLabels.length;
-    xLabels.forEach((lab, i) => {
-      const x = n === 1 ? pad.l + plotW / 2 : pad.l + (i / (n - 1)) * plotW;
-      const anchor = n === 1 ? "middle" : i === 0 ? "start" : i === n - 1 ? "end" : "middle";
-      out += '<text class="axis-label x" style="text-anchor:' + anchor + '" x="' + x + '" y="' + (height - 7) + '">' + escapeHtml(lab) + "</text>";
+    const n = xEntries.length;
+    xEntries.forEach((entry, i) => {
+      const anchor = entry.anchor || (n === 1 ? "middle" : i === 0 ? "start" : i === n - 1 ? "end" : "middle");
+      out += '<text class="axis-label x" style="text-anchor:' + anchor + '" x="' + entry.x.toFixed(2) + '" y="' + (height - 7) + '">' + escapeHtml(entry.label) + "</text>";
     });
     return out;
   }
@@ -679,9 +814,9 @@
   }
 
   function xLabelFor(ts, range) {
-    if (range === "24h") return fmtHavana(ts, "hour");
-    if (range === "7d") return fmtHavana(ts, "short");
-    return fmtHavana(ts, "day");
+    if (range === "24h") return fmtLocal(ts, "hour");
+    if (range === "7d") return fmtLocal(ts, "short");
+    return fmtLocal(ts, "day");
   }
 
   function renderLineChart(opts) {
@@ -690,6 +825,10 @@
     const tooltip = $(opts.tooltipId);
     const empty = $(opts.emptyId);
     if (!wrap || !svg || !tooltip || !empty) return;
+
+    svg.onmousemove = null;
+    svg.onmouseleave = null;
+    svg.ontouchmove = null;
 
     const points = opts.points;
     const hasData = points.length >= 2;
@@ -726,26 +865,38 @@
     const span = max - min;
     const yMin = min - span * 0.08;
     const yMax = max + span * 0.08;
-    const x = (i) => pad.l + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
+    const x = (i) => pad.l + (i / (points.length - 1)) * plotW;
     const y = (v) => pad.t + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
 
     const maxLabels = width < 420 ? 3 : 5;
     const labelIdx = pickXLabelIndices(points.length, maxLabels);
-    const xLabels = labelIdx.map((i) => xLabelFor(points[i].t, state.range));
+    const xEntries = labelIdx.map((idx) => ({
+      x: x(idx),
+      label: xLabelFor(points[idx].t, state.range),
+      anchor: idx === 0 ? "start" : idx === points.length - 1 ? "end" : "middle",
+    }));
     const decimals = niceDecimalsForSpan(span);
 
-    let inner = "";
-    inner += svgGridAndAxes(width, height, pad, yMin, yMax, xLabels, decimals);
-
-    // Serie principal con área
+    let defs = "";
     const first = opts.series[0];
-    const firstPath = points.map((p, i) => (i === 0 ? "M" : "L") + x(i).toFixed(2) + " " + y(Number(p[first.key])).toFixed(2)).join(" ");
     const gradId = opts.svgId + "-grad";
-    inner +=
-      "<defs><linearGradient id=\"" + gradId + "\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">" +
-      '<stop offset="0%" stop-color="' + first.color + '" stop-opacity="0.55"/>' +
+    defs +=
+      '<linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="' + first.color + '" stop-opacity="0.42"/>' +
+      '<stop offset="55%" stop-color="' + first.color + '" stop-opacity="0.12"/>' +
       '<stop offset="100%" stop-color="' + first.color + '" stop-opacity="0"/>' +
-      "</linearGradient></defs>";
+      "</linearGradient>";
+    opts.series.forEach((s) => {
+      defs +=
+        '<filter id="' + opts.svgId + "-glow-" + s.key + '" x="-20%" y="-30%" width="140%" height="160%">' +
+        '<feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="' + s.color + '" flood-opacity="0.55"/>' +
+        "</filter>";
+    });
+
+    let inner = "<defs>" + defs + "</defs>";
+    inner += svgGridAndAxes(width, height, pad, yMin, yMax, xEntries, decimals);
+
+    const firstPath = points.map((p, i) => (i === 0 ? "M" : "L") + x(i).toFixed(2) + " " + y(Number(p[first.key])).toFixed(2)).join(" ");
     const areaPath =
       firstPath +
       " L" + x(points.length - 1).toFixed(2) + " " + (pad.t + plotH).toFixed(2) +
@@ -756,10 +907,10 @@
       const path = points
         .map((p, i) => (i === 0 ? "M" : "L") + x(i).toFixed(2) + " " + y(Number(p[s.key])).toFixed(2))
         .join(" ");
-      inner += '<path class="series-line" d="' + path + '" stroke="' + s.color + '"/>';
+      inner += '<path class="series-line" pathLength="1" d="' + path + '" stroke="' + s.color + '" filter="url(#' + opts.svgId + "-glow-" + s.key + ')"/>';
       if (points.length <= 48) {
         points.forEach((p, i) => {
-          inner += '<circle class="series-dot" cx="' + x(i).toFixed(2) + '" cy="' + y(Number(p[s.key])).toFixed(2) + '" r="3" fill="' + s.color + '"/>';
+          inner += '<circle class="series-dot" style="animation-delay:' + Math.min(i * 0.012, 0.35).toFixed(2) + 's" cx="' + x(i).toFixed(2) + '" cy="' + y(Number(p[s.key])).toFixed(2) + '" r="3" fill="' + s.color + '"/>';
         });
       }
     });
@@ -774,6 +925,7 @@
 
     const onMove = (evt) => {
       const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
       const sx = ((evt.clientX - rect.left) / rect.width) * width;
       let best = 0;
       let bestDist = Infinity;
@@ -798,14 +950,16 @@
         .join("");
       const extra = opts.extraRow ? opts.extraRow(p) : "";
       tooltip.innerHTML =
-        '<div class="tt-title">' + escapeHtml(fmtHavana(p.t, "short")) + " (Cuba)</div>" + rows + extra;
+        '<div class="tt-title">' + escapeHtml(fmtLocal(p.t, "short")) + " · UTC-6</div>" + rows + extra;
       tooltip.hidden = false;
       const wrapW = wrap.clientWidth;
       const wrapH = wrap.clientHeight;
+      const tw = tooltip.offsetWidth || 140;
+      const th = tooltip.offsetHeight || 60;
       let left = (x(best) / width) * wrapW;
-      left = Math.max(80, Math.min(wrapW - 80, left));
-      let top = (y(Number(p[first.key])) / height) * wrapH - 8;
-      top = Math.max(70, top);
+      left = Math.max(tw / 2 + 8, Math.min(wrapW - tw / 2 - 8, left));
+      let top = (y(Number(p[first.key])) / height) * wrapH - 10;
+      top = Math.max(th + 10, top);
       tooltip.style.left = left + "px";
       tooltip.style.top = top + "px";
     };
@@ -818,6 +972,13 @@
     hit.addEventListener("touchstart", (e) => {
       if (e.touches && e.touches[0]) onMove(e.touches[0]);
     }, { passive: true });
+    hit.addEventListener("touchmove", (e) => {
+      if (e.touches && e.touches[0]) onMove(e.touches[0]);
+    }, { passive: true });
+    hit.addEventListener("touchend", () => {
+      hoverLine.setAttribute("visibility", "hidden");
+      tooltip.hidden = true;
+    }, { passive: true });
   }
 
   function renderVolumeChart(points) {
@@ -826,6 +987,12 @@
     const tooltip = $("volume-tooltip");
     const empty = $("volume-chart-empty");
     if (!wrap || !svg || !tooltip || !empty) return;
+
+    svg.onmousemove = null;
+    svg.onmouseleave = null;
+    svg.ontouchmove = null;
+    svg.ontouchend = null;
+
     const hasData = points.length >= 2;
     empty.hidden = hasData;
     if (!hasData) {
@@ -848,7 +1015,6 @@
     const barW = Math.max(2, Math.min(18, slot * 0.62));
     const maxLabels = width < 420 ? 3 : 5;
     const labelIdx = pickXLabelIndices(points.length, maxLabels);
-    const xLabels = labelIdx.map((i) => xLabelFor(points[i].t, state.range));
 
     let inner = "";
     const ticks = 4;
@@ -856,24 +1022,21 @@
       const frac = i / (ticks - 1);
       const val = frac * yMax;
       const y = pad.t + plotH - frac * plotH;
-      inner += '<line class="grid-line" x1="' + pad.l + '" y1="' + y + '" x2="' + (width - pad.r) + '" y2="' + y + '"/>';
-      inner += '<text class="axis-label y" x="' + (pad.l - 7) + '" y="' + (y + 3.5) + '">' + escapeHtml(fmtInt(val)) + "</text>";
+      inner += '<line class="grid-line" x1="' + pad.l + '" y1="' + y.toFixed(2) + '" x2="' + (width - pad.r) + '" y2="' + y.toFixed(2) + '"/>';
+      inner += '<text class="axis-label y" x="' + (pad.l - 7) + '" y="' + (y + 3.5).toFixed(2) + '">' + escapeHtml(fmtInt(val)) + "</text>";
     }
     labelIdx.forEach((idx) => {
       const cx = pad.l + (idx + 0.5) * slot;
-      const n = xLabels.length;
-      const pos = xLabels.indexOf(xLabels[labelIdx.indexOf(idx)]);
-      const anchor = n === 1 ? "middle" : pos === 0 ? "start" : pos === n - 1 ? "end" : "middle";
-      const px = pos === 0 ? pad.l : pos === n - 1 ? width - pad.r : cx;
-      inner += '<text class="axis-label x" style="text-anchor:' + anchor + '" x="' + px + '" y="' + (height - 7) + '">' + escapeHtml(xLabelFor(points[idx].t, state.range)) + "</text>";
+      const anchor = idx === 0 && points.length > 2 ? "start" : idx === points.length - 1 && points.length > 2 ? "end" : "middle";
+      inner += '<text class="axis-label x" style="text-anchor:' + anchor + '" x="' + cx.toFixed(2) + '" y="' + (height - 7) + '">' + escapeHtml(xLabelFor(points[idx].t, state.range)) + "</text>";
     });
 
-    const maxBarH = plotH;
     points.forEach((p, i) => {
-      const h = Math.max(1, (p.n / yMax) * maxBarH);
+      const h = Math.max(1, (p.n / yMax) * plotH);
       const bx = pad.l + i * slot + (slot - barW) / 2;
       const by = pad.t + plotH - h;
-      inner += '<rect class="bar" data-idx="' + i + '" x="' + bx.toFixed(2) + '" y="' + by.toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="2" fill="#a78bfa"/>';
+      const delay = Math.min(i * 0.015, 0.4).toFixed(2);
+      inner += '<rect class="bar" data-idx="' + i + '" style="animation-delay:' + delay + 's" x="' + bx.toFixed(2) + '" y="' + by.toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="2" fill="#a78bfa"/>';
     });
 
     svg.setAttribute("viewBox", "0 0 " + width + " " + height);
@@ -881,18 +1044,30 @@
 
     const showTip = (idx) => {
       const p = points[idx];
+      if (!p) return;
       tooltip.innerHTML =
-        '<div class="tt-title">' + escapeHtml(fmtHavana(p.t, "short")) + " (Cuba)</div>" +
+        '<div class="tt-title">' + escapeHtml(fmtLocal(p.t, "short")) + " · UTC-6</div>" +
         '<div class="tt-row"><span><i class="tt-dot" style="background:#a78bfa"></i>Operaciones</span><span>' + escapeHtml(fmtInt(p.n)) + "</span></div>" +
         '<div class="tt-row"><span>Mediana</span><span>' + escapeHtml(fmtRate(p.m)) + "</span></div>";
       tooltip.hidden = false;
+      const wrapW = wrap.clientWidth;
+      const wrapH = wrap.clientHeight;
+      const tw = tooltip.offsetWidth || 140;
+      const th = tooltip.offsetHeight || 60;
       const cx = pad.l + (idx + 0.5) * slot;
-      let left = (cx / width) * wrap.clientWidth;
-      left = Math.max(80, Math.min(wrap.clientWidth - 80, left));
-      let top = (pad.t + plotH - (p.n / yMax) * maxBarH) / height * wrap.clientHeight - 8;
-      top = Math.max(70, top);
+      let left = (cx / width) * wrapW;
+      left = Math.max(tw / 2 + 8, Math.min(wrapW - tw / 2 - 8, left));
+      let top = ((pad.t + plotH - (p.n / yMax) * plotH) / height) * wrapH - 10;
+      top = Math.max(th + 10, top);
       tooltip.style.left = left + "px";
       tooltip.style.top = top + "px";
+    };
+
+    const indexFromEvent = (clientX) => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return -1;
+      const sx = ((clientX - rect.left) / rect.width) * width;
+      return Math.floor((sx - pad.l) / slot);
     };
 
     svg.querySelectorAll("rect.bar").forEach((rect) => {
@@ -900,18 +1075,23 @@
       rect.addEventListener("mouseleave", () => { tooltip.hidden = true; });
     });
     svg.onmousemove = (evt) => {
-      const rect = svg.getBoundingClientRect();
-      const sx = ((evt.clientX - rect.left) / rect.width) * width;
-      const idx = Math.floor((sx - pad.l) / slot);
+      const idx = indexFromEvent(evt.clientX);
       if (idx >= 0 && idx < points.length) showTip(idx);
       else tooltip.hidden = true;
     };
     svg.onmouseleave = () => { tooltip.hidden = true; };
+    svg.ontouchmove = (evt) => {
+      if (evt.touches && evt.touches[0]) {
+        const idx = indexFromEvent(evt.touches[0].clientX);
+        if (idx >= 0 && idx < points.length) showTip(idx);
+        else tooltip.hidden = true;
+      }
+    };
+    svg.ontouchend = () => { tooltip.hidden = true; };
   }
 
   function renderCharts() {
     const points = selectedPoints();
-    const quote = coinQuote(state.selected);
     const ptsEl = $("history-points");
     if (ptsEl) {
       ptsEl.textContent =
@@ -953,14 +1133,6 @@
 
   function renderConverter() {
     const c = currentCoin();
-    if (!c) return;
-    const quote = coinQuote(c.key);
-    const buy = c.b;
-    const sell = c.s;
-    const amountEl = $("conv-amount");
-    const amount = Math.max(0, Number(amountEl && amountEl.value) || 0);
-    const isSell = state.convMode === "sell";
-
     const inputLabel = $("conv-input-label");
     const inputSuffix = $("conv-input-suffix");
     const resultLabel = $("conv-result-label");
@@ -970,27 +1142,46 @@
     const altOutput = $("conv-alt-output");
     const spreadEl = $("conv-spread");
 
+    if (!c) {
+      if (output) output.textContent = "—";
+      if (rateNote) rateNote.textContent = state.error ? "Sin datos disponibles" : "Esperando datos…";
+      if (altOutput) altOutput.textContent = "—";
+      if (spreadEl) spreadEl.textContent = "—";
+      return;
+    }
+
+    const quote = coinQuote(c.key);
+    const buy = c.b;
+    const sell = c.s;
+    const amountEl = $("conv-amount");
+    const rawAmount = amountEl ? amountEl.value : "";
+    const num = Number(rawAmount);
+    const invalid = rawAmount !== "" && (!Number.isFinite(num) || num < 0);
+    const amount = invalid ? NaN : Math.max(0, Number.isFinite(num) ? num : 0);
+    const isSell = state.convMode === "sell";
+
     if (isSell) {
       if (inputLabel) inputLabel.textContent = "Monto en USD (QUSD) a vender";
       if (inputSuffix) inputSuffix.textContent = "USD";
       if (resultLabel) resultLabel.textContent = "Recibes al vender QUSD";
-      if (output) output.textContent = fmtNum(amount * buy, 2, 2) + " " + quote;
+      if (output) output.textContent = Number.isFinite(amount) ? fmtNum(amount * buy, 2, 2) + " " + quote : "—";
       if (rateNote) rateNote.textContent = "Tasa de compra P2P: " + fmtRate(buy) + " " + quote + " por USD";
       if (altLabel) altLabel.textContent = "Pagas al comprar";
-      if (altOutput) altOutput.textContent = fmtNum(amount * sell, 2, 2) + " " + quote;
+      if (altOutput) altOutput.textContent = Number.isFinite(amount) ? fmtNum(amount * sell, 2, 2) + " " + quote : "—";
     } else {
       if (inputLabel) inputLabel.textContent = "Monto en " + quote;
       if (inputSuffix) inputSuffix.textContent = quote;
       if (resultLabel) resultLabel.textContent = "Recibes al comprar QUSD";
       const usd = sell > 0 ? amount / sell : 0;
-      if (output) output.textContent = fmtNum(usd, 2, 4) + " USD";
+      if (output) output.textContent = Number.isFinite(amount) ? fmtNum(usd, 2, 4) + " USD" : "—";
       if (rateNote) rateNote.textContent = "Tasa de venta P2P: " + fmtRate(sell) + " " + quote + " por USD";
       if (altLabel) altLabel.textContent = "Recibes al vender";
-      if (altOutput) altOutput.textContent = fmtNum(usd * buy, 2, 2) + " " + quote;
+      if (altOutput) altOutput.textContent = Number.isFinite(amount) ? fmtNum(usd * buy, 2, 2) + " " + quote : "—";
     }
-    const spreadAbs = Math.abs(sell - buy);
-    const spreadPct = c.m ? (spreadAbs / c.m) * 100 : 0;
-    if (spreadEl) spreadEl.textContent = fmtSpread(spreadAbs) + " " + quote + " · " + fmtNum(spreadPct, 2, 2) + "%";
+    const sp = spreadInfo(c);
+    if (spreadEl) {
+      spreadEl.textContent = fmtSpread(sp.abs) + " " + quote + " · " + fmtNum(sp.pct, 2, 2) + "%" + (sp.inverted ? " · invertido" : "");
+    }
   }
 
   /* ------------------------------ Análisis ------------------------------ */
@@ -1007,7 +1198,22 @@
 
   function renderAnalysis() {
     const c = currentCoin();
-    if (!c) return;
+    if (!c) {
+      setAnalysis("an-trend", "Sin datos", "Esperando datos del mercado", "an-neutral");
+      setAnalysis("an-vol", "Sin datos", "Esperando datos del mercado", "an-neutral");
+      setAnalysis("an-pressure", "Sin datos", "Esperando datos del mercado", "an-neutral");
+      setAnalysis("an-liquidity", "Sin datos", "Esperando datos del mercado", "an-neutral");
+      setAnalysis("an-spread", "Sin datos", "Esperando datos del mercado", "an-neutral");
+      setAnalysis("an-activity", "Sin datos", "Esperando datos del mercado", "an-neutral");
+      const summary = $("analysis-summary");
+      if (summary) {
+        summary.textContent = state.error
+          ? "No se pudieron cargar los datos del mercado. Se reintentará automáticamente; no se inventan valores."
+          : "Esperando datos…";
+      }
+      return;
+    }
+
     const quote = coinQuote(c.key);
     const points = selectedPoints();
     const rangeTxt = RANGE_LABEL[state.range];
@@ -1107,7 +1313,10 @@
     const sp = spreadInfo(c);
     let spText = "Muy ajustado";
     let spCls = "an-bull";
-    if (sp.pct >= 3) {
+    if (sp.inverted) {
+      spText = "Invertido";
+      spCls = "an-bear";
+    } else if (sp.pct >= 3) {
       spText = "Muy amplio";
       spCls = "an-bear";
     } else if (sp.pct >= 1) {
@@ -1117,7 +1326,12 @@
       spText = "Moderado";
       spCls = "an-flat";
     }
-    setAnalysis("an-spread", spText, fmtSpread(sp.abs) + " " + quote + " · " + fmtNum(sp.pct, 2, 2) + "% sobre la mediana", spCls);
+    setAnalysis(
+      "an-spread",
+      spText,
+      (sp.inverted ? "Compra > venta · " : "") + fmtSpread(sp.abs) + " " + quote + " · " + fmtNum(sp.pct, 2, 2) + "% sobre la mediana",
+      spCls
+    );
 
     // Actividad
     let actText = "Baja";
@@ -1146,7 +1360,8 @@
       parts.push(
         "USD/" + quote + " cotiza a " + fmtRate(c.m) + " " + quote + " (mediana P2P" +
           (c.window ? ", ventana " + c.window + "h" : "") + "), con spread de " +
-          fmtSpread(sp.abs) + " " + quote + " (" + fmtNum(sp.pct, 2, 2) + "%)."
+          fmtSpread(sp.abs) + " " + quote + " (" + fmtNum(sp.pct, 2, 2) + "%)" +
+          (sp.inverted ? " e inversión entre compra y venta" : "") + "."
       );
       if (points.length >= 2) {
         parts.push(
@@ -1166,8 +1381,8 @@
   /* ------------------------------ Reloj / countdown ------------------------------ */
 
   function tickClock() {
-    const el = $("havana-clock");
-    if (el) el.textContent = fmtClock.format(new Date());
+    const el = $("local-clock");
+    if (el) el.textContent = fmtClock.format(shiftedDate(Date.now()));
   }
 
   function tickCountdown() {
@@ -1187,6 +1402,18 @@
 
   /* ------------------------------ Eventos ------------------------------ */
 
+  function setRange(range) {
+    if (!RANGE_MS.hasOwnProperty(range)) return;
+    state.range = range;
+    document.querySelectorAll(".range-tab").forEach((b) => {
+      const active = b.dataset.range === range;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    renderCharts();
+    renderAnalysis();
+  }
+
   function bindEvents() {
     $("refresh-btn").addEventListener("click", () => {
       state.countdown = REFRESH_SECONDS;
@@ -1198,18 +1425,17 @@
     });
 
     document.querySelectorAll(".range-tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.range = btn.dataset.range;
-        document.querySelectorAll(".range-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
-        renderCharts();
-        renderAnalysis();
-      });
+      btn.addEventListener("click", () => setRange(btn.dataset.range));
     });
 
     document.querySelectorAll(".conv-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.convMode = btn.dataset.conv;
-        document.querySelectorAll(".conv-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
+        document.querySelectorAll(".conv-tab").forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("is-active", active);
+          b.setAttribute("aria-selected", active ? "true" : "false");
+        });
         const amountEl = $("conv-amount");
         // Al cambiar de dirección, un monto razonable por defecto
         if (state.convMode === "buy" && Number(amountEl.value) <= 1000) {
@@ -1268,8 +1494,7 @@
         $("conv-amount").select();
       } else if (["1", "2", "3", "4"].includes(k)) {
         const ranges = ["24h", "7d", "30d", "all"];
-        const btn = document.querySelector('.range-tab[data-range="' + ranges[Number(k) - 1] + '"]');
-        if (btn) btn.click();
+        setRange(ranges[Number(k) - 1]);
       }
     });
 
