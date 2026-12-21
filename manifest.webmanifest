@@ -1,0 +1,19 @@
+{
+  "name": "P2P Terminal · QvaPay Cuba",
+  "short_name": "P2P Terminal",
+  "description": "Tasa del dólar y demás monedas del mercado P2P de QvaPay en Cuba, con histórico, gráficas y convertidor.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#060a10",
+  "theme_color": "#060a10",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
