@@ -1,19 +1,24 @@
-# P2P Terminal · QvaPay Cuba
+# P2P Terminal · QvaPay
 
-Web estática (HTML + CSS + JS, **sin build step** y sin dependencias externas en tiempo de ejecución) para consultar y analizar la tasa del dólar y demás monedas del mercado P2P de **QvaPay** en Cuba.
+Web estática (HTML + CSS + JS, **sin build step** y sin dependencias externas en tiempo de ejecución) para consultar y analizar la tasa del dólar y demás monedas del mercado P2P de **QvaPay**.
 
 > ⚠️ Herramienta **informativa no oficial**, sin afiliación con QvaPay. Las tasas son **medianas de operaciones completadas** en el P2P (no tasas oficiales ni cotizaciones garantizadas). No constituye asesoría financiera.
 
 ## Qué incluye
 
-- **Tarjeta principal USD/CUP**: mediana actual, promedio, compra, venta, spread (en CUP y %), número de operaciones, ventana, variación frente al snapshot anterior, última actualización (hora de Cuba, `America/Havana`) y estado de conexión.
+- **Tarjeta principal USD/CUP**: mediana actual, promedio, compra, venta, spread (en CUP y %), número de operaciones, ventana, variación frente al snapshot anterior, última actualización (hora local **UTC-6**) y estado de conexión.
 - **Auto-refresh cada 60 s** con cuenta atrás y botón de actualizar. Si falla la red se muestra un aviso claro, se reintenta y se conservan los últimos datos reales recibidos (nunca se inventan valores).
 - **Gráficas SVG propias** (sin CDN): histórico de la tasa (mediana y promedio), compra vs venta y volumen de operaciones por snapshot. Selector de rango **24h / 7d / 30d / Todo**. Si aún no hay suficientes snapshots se muestra un estado vacío honesto (*«Acumulando histórico…»*).
 - **Tabla de monedas** (solo las que tienen operaciones): ordenable por columna, con buscador y clic para cambiar la moneda analizada en las gráficas, la tarjeta y el análisis.
 - **Convertidor** USD ↔ CUP (o la moneda seleccionada): cuánto recibes al vender QUSD (tasa de compra) y cuánto pagas al comprar (tasa de venta).
 - **Análisis del mercado** generado localmente con reglas deterministas: tendencia, volatilidad, presión de compra/venta, liquidez, spread y actividad.
 - **Histórico**: `data/history.json` (semilla + snapshots del workflow) fusionado en el navegador con la caché local (`localStorage`, últimos 30 días) y con el valor en vivo.
+- **Diseño**: terminal oscura premium con auroras animadas, glassmorphism, glow, animaciones de entrada, contadores animados, gráficas con trazado animado, skeletons de carga, responsive y `prefers-reduced-motion`.
 - **PWA básica**: manifest, favicon SVG inline, meta tags Open Graph, atajos de teclado (`R` actualizar, `1`–`4` rangos, `/` buscar, `C` convertidor).
+
+## Zona horaria
+
+Todas las horas visibles (reloj, última actualización, ejes de gráficas y tooltips) se muestran en **UTC-6 fijo**, una hora por detrás de la hora de referencia anterior. No se usa ninguna zona horaria dependiente del navegador ni horario de verano.
 
 ## Fuente de datos
 
@@ -115,3 +120,4 @@ No requiere secretos ni credenciales: la API de QvaPay es pública y el commit u
 - Las monedas con pocas operaciones (p. ej. Zelle, TropiPay) pueden tener medianas poco representativas y ventanas de 72h.
 - Las tasas no incluyen comisiones de QvaPay ni de las pasarelas de pago.
 - El convertidor es una referencia matemática sobre la mediana de compra/venta, no una cotización en firme.
+- La zona horaria mostrada es un offset fijo UTC-6, no una zona horaria con horario de verano.
