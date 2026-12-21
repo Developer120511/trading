@@ -1,7 +1,7 @@
 /* ==========================================================================
    P2P Terminal · QvaPay
    App vanilla JS sin dependencias. Datos reales de api.qvapay.com/p2p/averages
-   Todas las horas se muestran en UTC-6 fijo.
+   Todas las horas se muestran en UTC-5 fijo.
    ========================================================================== */
 (function () {
   "use strict";
@@ -13,7 +13,7 @@
   const ERROR_RETRY_SECONDS = 15;
   const LOCAL_RETENTION_DAYS = 30;
   const MAX_LOCAL_SNAPSHOTS = 3000;
-  const UTC_OFFSET_MINUTES = -360; // UTC-6 fijo
+  const UTC_OFFSET_MINUTES = -300; // UTC-5 fijo
   const UTC_OFFSET_MS = UTC_OFFSET_MINUTES * 60 * 1000;
 
   const RANGE_MS = {
@@ -51,6 +51,9 @@
     countdown: REFRESH_SECONDS,
     convMode: "sell",
     animCoin: null,
+    lastPrice: {},
+    tickerSig: "",
+    priceFlashTimer: null,
   };
 
   /* ------------------------------ Utilidades ------------------------------ */
@@ -107,7 +110,7 @@
     return Math.round(Number(value)).toLocaleString("en-US");
   }
 
-  /* ------------------------------ Hora UTC-6 ------------------------------ */
+  /* ------------------------------ Hora UTC-5 ------------------------------ */
 
   function makeFormatter(options) {
     const base = Object.assign({ timeZone: "UTC" }, options);
@@ -474,6 +477,7 @@
   function renderAll() {
     renderHero();
     renderTable();
+    renderTicker();
     renderCharts();
     renderConverter();
     renderAnalysis();
@@ -599,11 +603,22 @@
     const upd = c.updatedAt || (state.lastDataTime ? new Date(state.lastDataTime).toISOString() : null);
     const updTs = upd ? Date.parse(upd) : NaN;
     const updEl = $("last-updated");
-    if (updEl) updEl.textContent = Number.isFinite(updTs) ? fmtLocal(updTs, "full") + " UTC-6" : "—";
+    if (updEl) updEl.textContent = Number.isFinite(updTs) ? fmtLocal(updTs, "full") + " UTC-5" : "—";
     const updRel = $("last-updated-rel");
     if (updRel) updRel.textContent = Number.isFinite(updTs) ? relTime(updTs) : "—";
 
     const mainPrice = $("main-price");
+    const prevPrice = state.lastPrice[c.key];
+    if (mainPrice && !reset && Number.isFinite(prevPrice) && Math.abs(prevPrice - c.m) > 1e-9) {
+      const flashCls = c.m > prevPrice ? "flash-up" : "flash-down";
+      mainPrice.classList.remove("flash-up", "flash-down");
+      // Forzar reinicio de la animación
+      void mainPrice.offsetWidth;
+      mainPrice.classList.add(flashCls);
+      clearTimeout(state.priceFlashTimer);
+      state.priceFlashTimer = setTimeout(() => mainPrice.classList.remove(flashCls), 1200);
+    }
+    state.lastPrice[c.key] = c.m;
     animateNumber(mainPrice, c.m, fmtRate, { reset });
     const mainUnit = $("main-unit");
     if (mainUnit) mainUnit.textContent = quote;
@@ -633,7 +648,7 @@
         pill.className = "delta-pill " + cls;
         pill.textContent = arrow + " " + fmtSigned(diff) + " (" + fmtSigned(pct) + "%)";
       }
-      if (note) note.textContent = "vs snapshot anterior · " + fmtLocal(Date.parse(prev.snapshot.updated_at), "short") + " UTC-6";
+      if (note) note.textContent = "vs snapshot anterior · " + fmtLocal(Date.parse(prev.snapshot.updated_at), "short") + " UTC-5";
       if (trend) trend.dataset.trend = trendDir;
     } else {
       if (pill) {
@@ -714,10 +729,84 @@
     return list;
   }
 
+  function buildSparkSeries() {
+    const map = {};
+    for (const s of state.history) {
+      const t = Date.parse(s.updated_at);
+      if (!Number.isFinite(t) || !s.coins) continue;
+      for (const [key, c] of Object.entries(s.coins)) {
+        const m = Number(c && c.m);
+        if (!Number.isFinite(m)) continue;
+        if (!map[key]) map[key] = [];
+        map[key].push({ t, m });
+      }
+    }
+    for (const key of Object.keys(map)) {
+      map[key].sort((a, b) => a.t - b.t);
+      if (map[key].length > 24) map[key] = map[key].slice(-24);
+    }
+    return map;
+  }
+
+  function sparklineSvg(points) {
+    const W = 88, H = 26, pad = 3;
+    if (!points || !points.length) {
+      return '<svg class="sparkline is-flat" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><line x1="' + pad + '" y1="' + (H / 2) + '" x2="' + (W - pad) + '" y2="' + (H / 2) + '" class="spark-base"/></svg>';
+    }
+    let vals = points.map((p) => p.m);
+    if (vals.length === 1) vals = [vals[0], vals[0]];
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const span = max - min || 1;
+    const n = vals.length;
+    const coords = vals.map((v, i) => {
+      const x = pad + (i / (n - 1)) * (W - pad * 2);
+      const y = H - pad - ((v - min) / span) * (H - pad * 2);
+      return [x, y];
+    });
+    const line = coords.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+    const area = line + " L" + (W - pad) + " " + (H - pad) + " L" + pad + " " + (H - pad) + " Z";
+    const dir = vals[n - 1] > vals[0] ? "is-up" : vals[n - 1] < vals[0] ? "is-down" : "is-flat";
+    const last = coords[n - 1];
+    return (
+      '<svg class="sparkline ' + dir + '" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true">' +
+      '<path d="' + area + '" class="spark-area"/>' +
+      '<path d="' + line + '" class="spark-line"/>' +
+      '<circle cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="1.9" class="spark-dot"/>' +
+      "</svg>"
+    );
+  }
+
+  function renderTicker() {
+    const track = $("coin-ticker");
+    if (!track) return;
+    const list = Object.values(state.coins).sort((a, b) => (Number(b.n) || 0) - (Number(a.n) || 0));
+    if (!list.length) return;
+    const sig = list.map((c) => c.key + ":" + c.m + ":" + c.b + ":" + c.s + ":" + c.n).join("|");
+    if (sig === state.tickerSig) return;
+    state.tickerSig = sig;
+    const build = (c) => {
+      const sp = spreadInfo(c);
+      const dir = sp.signed > 0 ? "up" : sp.signed < 0 ? "down" : "flat";
+      return (
+        '<span class="ticker-item">' +
+        '<span class="ticker-icon">' + escapeHtml(coinIcon(c.key)) + "</span>" +
+        '<span class="ticker-name">' + escapeHtml(coinShort(c.key)) + "</span>" +
+        '<span class="ticker-price mono">' + fmtRate(c.m) + "</span>" +
+        '<span class="ticker-quote">' + escapeHtml(coinQuote(c.key)) + "</span>" +
+        '<span class="ticker-delta ' + dir + '">' + fmtSigned(sp.pct) + "%</span>" +
+        "</span>"
+      );
+    };
+    const items = list.map(build).join("");
+    track.innerHTML = '<div class="ticker-group">' + items + '</div><div class="ticker-group" aria-hidden="true">' + items + "</div>";
+  }
+
   function renderTable() {
     const tbody = $("coins-tbody");
     if (!tbody) return;
     const list = sortedFilteredCoins();
+    const sparks = buildSparkSeries();
     if (!list.length) {
       let msg;
       if (Object.keys(state.coins).length) {
@@ -727,7 +816,7 @@
       } else {
         msg = "Cargando datos del mercado…";
       }
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">' + escapeHtml(msg) + "</td></tr>";
+      tbody.innerHTML = '<tr><td colspan="8" class="empty-cell">' + escapeHtml(msg) + "</td></tr>";
     } else {
       tbody.innerHTML = list
         .map((c) => {
@@ -743,6 +832,7 @@
             '<td class="num spread-cell">' + fmtSigned(sp.pct) + "%<small>" + fmtSpread(sp.abs) + " " + escapeHtml(coinQuote(c.key)) + "</small></td>" +
             '<td class="num mono">' + fmtInt(c.n) + "</td>" +
             '<td class="num"><span class="win-badge">' + (c.window ? c.window + "h" : "—") + "</span></td>" +
+            '<td class="spark-col">' + sparklineSvg(sparks[c.key]) + "</td>" +
             "</tr>"
           );
         })
@@ -773,6 +863,12 @@
     if (!state.coins[key] || state.selected === key) return;
     state.selected = key;
     renderAll();
+    const hero = document.querySelector(".hero-card");
+    if (hero && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+      hero.classList.remove("coin-switch");
+      void hero.offsetWidth;
+      hero.classList.add("coin-switch");
+    }
   }
 
   /* ------------------------------ Gráficas SVG ------------------------------ */
@@ -950,7 +1046,7 @@
         .join("");
       const extra = opts.extraRow ? opts.extraRow(p) : "";
       tooltip.innerHTML =
-        '<div class="tt-title">' + escapeHtml(fmtLocal(p.t, "short")) + " · UTC-6</div>" + rows + extra;
+        '<div class="tt-title">' + escapeHtml(fmtLocal(p.t, "short")) + " · UTC-5</div>" + rows + extra;
       tooltip.hidden = false;
       const wrapW = wrap.clientWidth;
       const wrapH = wrap.clientHeight;
@@ -1046,7 +1142,7 @@
       const p = points[idx];
       if (!p) return;
       tooltip.innerHTML =
-        '<div class="tt-title">' + escapeHtml(fmtLocal(p.t, "short")) + " · UTC-6</div>" +
+        '<div class="tt-title">' + escapeHtml(fmtLocal(p.t, "short")) + " · UTC-5</div>" +
         '<div class="tt-row"><span><i class="tt-dot" style="background:#a78bfa"></i>Operaciones</span><span>' + escapeHtml(fmtInt(p.n)) + "</span></div>" +
         '<div class="tt-row"><span>Mediana</span><span>' + escapeHtml(fmtRate(p.m)) + "</span></div>";
       tooltip.hidden = false;
@@ -1505,10 +1601,160 @@
     });
   }
 
+  /* ------------------------------ Efectos visuales ------------------------------ */
+
+  function initParticles() {
+    const canvas = $("bg-particles");
+    if (!canvas || !canvas.getContext) return;
+    const ctx = canvas.getContext("2d");
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let w = 0, h = 0, dpr = 1, particles = [], raf = null, t = 0;
+
+    function resize() {
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const count = Math.max(24, Math.min(78, Math.round((w * h) / 26000)));
+      particles = [];
+      for (let i = 0; i < count; i++) {
+        particles.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          r: 0.5 + Math.random() * 1.5,
+          vx: (Math.random() - 0.5) * 0.14,
+          vy: -0.05 - Math.random() * 0.16,
+          a: 0.18 + Math.random() * 0.5,
+          ph: Math.random() * Math.PI * 2,
+          hue: Math.random() < 0.7 ? "45,226,166" : Math.random() < 0.5 ? "56,189,248" : "167,139,250",
+        });
+      }
+    }
+
+    function draw(animate) {
+      ctx.clearRect(0, 0, w, h);
+      for (const p of particles) {
+        if (animate) {
+          p.x += p.vx;
+          p.y += p.vy;
+          if (p.y < -6) { p.y = h + 6; p.x = Math.random() * w; }
+          if (p.x < -6) p.x = w + 6;
+          if (p.x > w + 6) p.x = -6;
+        }
+        const tw = animate ? 0.65 + 0.35 * Math.sin(t * 0.02 + p.ph) : 0.8;
+        ctx.beginPath();
+        ctx.fillStyle = "rgba(" + p.hue + "," + (p.a * tw).toFixed(3) + ")";
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+        if (p.r > 1.35) {
+          ctx.beginPath();
+          ctx.fillStyle = "rgba(" + p.hue + "," + (p.a * 0.12 * tw).toFixed(3) + ")";
+          ctx.arc(p.x, p.y, p.r * 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    function loop() {
+      if (document.hidden) { raf = null; return; }
+      t += 1;
+      draw(true);
+      raf = requestAnimationFrame(loop);
+    }
+
+    function start() {
+      if (raf || reduce || document.hidden) return;
+      raf = requestAnimationFrame(loop);
+    }
+    function stop() {
+      if (raf) { cancelAnimationFrame(raf); raf = null; }
+    }
+
+    resize();
+    draw(false);
+    if (!reduce) start();
+    window.addEventListener("resize", () => { resize(); draw(false); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stop();
+      else if (!reduce) start();
+    });
+  }
+
+  function initPointerFX() {
+    const fine = window.matchMedia && window.matchMedia("(pointer: fine)").matches;
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const spot = $("cursor-spot");
+    const hero = document.querySelector(".hero-card");
+    const heroSpot = $("hero-spot");
+    if (!fine || reduce) {
+      if (spot) spot.style.display = "none";
+      return;
+    }
+    let mx = window.innerWidth / 2, my = window.innerHeight / 2;
+    let sx = mx, sy = my;
+    let raf = null;
+    let heroRect = null;
+
+    const tick = () => {
+      sx += (mx - sx) * 0.16;
+      sy += (my - sy) * 0.16;
+      document.documentElement.style.setProperty("--mx", sx.toFixed(1) + "px");
+      document.documentElement.style.setProperty("--my", sy.toFixed(1) + "px");
+      if (Math.abs(mx - sx) > 0.4 || Math.abs(my - sy) > 0.4) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        raf = null;
+      }
+    };
+    const queue = () => { if (!raf) raf = requestAnimationFrame(tick); };
+
+    window.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "touch") return;
+      mx = e.clientX;
+      my = e.clientY;
+      queue();
+      if (hero && heroSpot) {
+        const r = hero.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+          heroSpot.style.setProperty("--hx", (e.clientX - r.left).toFixed(1) + "px");
+          heroSpot.style.setProperty("--hy", (e.clientY - r.top).toFixed(1) + "px");
+          heroSpot.style.opacity = "1";
+          const px = (e.clientX - r.left) / r.width - 0.5;
+          const py = (e.clientY - r.top) / r.height - 0.5;
+          hero.style.transform = "perspective(1100px) rotateX(" + (-py * 2.6).toFixed(2) + "deg) rotateY(" + (px * 3.2).toFixed(2) + "deg) translateY(0)";
+        } else {
+          heroSpot.style.opacity = "0";
+          if (hero) hero.style.transform = "";
+        }
+      }
+    }, { passive: true });
+
+    document.addEventListener("pointerleave", () => {
+      if (spot) spot.style.opacity = "0";
+      if (hero) hero.style.transform = "";
+      if (heroSpot) heroSpot.style.opacity = "0";
+    });
+    document.addEventListener("pointerenter", () => { if (spot) spot.style.opacity = "1"; });
+
+    if (hero) {
+      hero.addEventListener("pointerleave", () => {
+        hero.style.transform = "";
+        if (heroSpot) heroSpot.style.opacity = "0";
+      });
+      hero.addEventListener("animationend", () => hero.classList.add("settled"));
+    }
+  }
+
   /* ------------------------------ Inicio ------------------------------ */
 
   async function init() {
     bindEvents();
+    initParticles();
+    initPointerFX();
     tickClock();
     setInterval(tickClock, 1000);
 
